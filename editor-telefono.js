@@ -1,6 +1,8 @@
 // L'editor dei livelli da telefono (arcipelago-editor.html). Non fa parte del gioco: è uno strumento
 // di Luca per disegnare livelli e metterli nella banca condivisa col PC (banca-remota.js).
-//   - Livelli: l'elenco della banca, dal più recente; "Nuovo livello" in tre misure.
+//   - Livelli: l'elenco della banca raggruppato per mondo (Luca, 30/11), in sezioni che si aprono e
+//     si chiudono; dentro ogni mondo l'overworld, i sottolivelli, il boss e le pianure; la torre piano
+//     per piano. "Nuovo livello" in tre misure.
 //   - Editor: un dito dipinge, due dita spostano e ingrandiscono. Le schede in basso scelgono il
 //     tipo (terreno, lastre, glifi, segni, altro) e ogni tavolozza comincia con la croce che
 //     cancella quel tipo. Sotto la mappa: se si risolve, in quante mosse, quanti bivi.
@@ -71,18 +73,40 @@ async function apriElenco() {
   disegnaElenco(elenco.avviso || (elenco.length ? '' : 'Ancora nessun livello: comincia con Nuovo livello, o chiedi al PC di mandarti quelli del gioco.'));
 }
 apriElenco.giro = 0;
+// i mondi, nell'ordine del gioco, con la zona (l'aspetto) che i loro livelli hanno nel file
+const MONDI = [['iniziale', 'Prato'], ['rotazione', 'Mulini'], ['specchi', 'Specchi'], ['fuoco', 'Fuoco'], ['due', 'Giardino'], ['torre', 'Torre']];
+// dentro un mondo: l'overworld, poi i sottolivelli, il boss, le pianure; nella torre piano per piano
+const posto = (l) => { const f = (l.origine || '').replace(/^.*\//, ''); return l.mondo ? 0 : l.zona === 'torre' ? l.piano || 0 : l.piano ? l.piano : f.startsWith('boss-') ? 2 : f.startsWith('pianura-') ? 3 : 1; };
+const naturale = new Intl.Collator('it', { numeric: true }).compare;
 function disegnaElenco(stato) {
   const st = $('#stato-banca'), ul = $('#elenco');
-  elenco.sort((a, b) => b.aggiornato.localeCompare(a.aggiornato));
-  const bozze = leggi('arc-editor-bozze', {});
+  const bozze = leggi('arc-editor-bozze', {}), aperti = leggi('arc-editor-mondi-aperti', []);
   st.textContent = stato;
   ul.innerHTML = '';
   // prima le bozze dei livelli nuovi mai salvati
   for (const [k, b] of Object.entries(bozze)) if (k.startsWith('nuovo:')) ul.appendChild(voce(prop(b.mappa, 'titolo') || 'Livello senza nome', 'bozza non salvata', () => apriEditor({ nome: null, sha: null, mappa: b.mappa, salvata: null, chiaveBozza: k })));
-  for (const l of elenco) {
-    const quando = l.aggiornato ? new Date(l.aggiornato).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-    const nota = [l.mondo ? 'overworld' : '', bozze[l.nome] ? 'modifiche non salvate' : '', l.daMandare ? 'da mandare al PC' : '', quando].filter(Boolean).join(' · ');
-    ul.appendChild(voce(l.titolo, nota, () => apriDallaBanca(l)));
+  const gruppi = [...MONDI, ['', 'Altri livelli']].map(([zona, nome]) => ({ zona, nome, livelli: elenco.filter((l) => (MONDI.some(([z]) => z === l.zona) ? l.zona : '') === zona) }));
+  for (const g of gruppi) {
+    if (!g.livelli.length) continue;
+    g.livelli.sort((a, b) => posto(a) - posto(b) || naturale(a.origine || a.titolo, b.origine || b.titolo));
+    const li = document.createElement('li'), det = document.createElement('details'), sum = document.createElement('summary'), dentro = document.createElement('ul');
+    det.open = aperti.includes(g.nome);
+    // nella testata del mondo: quanti livelli e se qualcosa aspetta (modifiche, invii al PC)
+    const attesa = g.livelli.filter((l) => bozze[l.nome] || l.daMandare).length;
+    sum.innerHTML = '<span class="t"></span><span class="n"></span>';
+    sum.querySelector('.t').textContent = g.nome;
+    sum.querySelector('.n').textContent = `${g.livelli.length} livelli` + (attesa ? ` · ${attesa} da salvare o mandare` : '');
+    det.ontoggle = () => { const a = new Set(leggi('arc-editor-mondi-aperti', [])); if (det.open) a.add(g.nome); else a.delete(g.nome); scrivi('arc-editor-mondi-aperti', [...a]); };
+    let pianoPrima = null;
+    for (const l of g.livelli) {
+      // nella torre un'etichetta per piano
+      if (g.zona === 'torre' && l.piano && l.piano !== pianoPrima) { pianoPrima = l.piano; const e = document.createElement('li'); e.className = 'piano'; e.textContent = l.piano === 5 ? 'In cima' : `Piano ${l.piano}`; dentro.appendChild(e); }
+      const quando = l.aggiornato ? new Date(l.aggiornato).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+      const tipo = l.mondo ? 'overworld' : g.zona === 'torre' ? (l.piano ? '' : 'dentro la torre') : /\/boss-/.test(l.origine) ? 'boss' : /\/pianura-/.test(l.origine) ? 'pianura' : '';
+      const nota = [tipo, bozze[l.nome] ? 'modifiche non salvate' : '', l.daMandare ? 'da mandare al PC' : '', quando].filter(Boolean).join(' · ');
+      dentro.appendChild(voce(l.titolo, nota, () => apriDallaBanca(l)));
+    }
+    det.append(sum, dentro); li.appendChild(det); ul.appendChild(li);
   }
 }
 function voce(titolo, nota, fa) {

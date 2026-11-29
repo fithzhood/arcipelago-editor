@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it" data-v="7">
+<html lang="it" data-v="8">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -11,13 +11,13 @@
 <script type="importmap">
 { "imports": {
   "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/",
-  "./animatore.js": "./animatore.js?v=7", "./forme.js": "./forme.js?v=7", "./glifi.js": "./glifi.js?v=7",
-  "./logica.js": "./logica.js?v=7", "./stili.js": "./stili.js?v=7", "./misura.js": "./misura.js?v=7",
-  "./pittori/base3d.js": "./pittori/base3d.js?v=7", "./pittori/plastilina.js": "./pittori/plastilina.js?v=7",
-  "./pittori/zone.js": "./pittori/zone.js?v=7", "./pittori/animali.js": "./pittori/animali.js?v=7",
-  "./livelli/tiled.js": "./livelli/tiled.js?v=7", "./livelli/catalogo.js": "./livelli/catalogo.js?v=7",
-  "./editor-regole.js": "./editor-regole.js?v=7", "./banca-remota.js": "./banca-remota.js?v=7",
-  "./prova-livello.js": "./prova-livello.js?v=7", "./canale-cifrato.js": "./canale-cifrato.js?v=7"
+  "./animatore.js": "./animatore.js?v=8", "./forme.js": "./forme.js?v=8", "./glifi.js": "./glifi.js?v=8",
+  "./logica.js": "./logica.js?v=8", "./stili.js": "./stili.js?v=8", "./misura.js": "./misura.js?v=8",
+  "./pittori/base3d.js": "./pittori/base3d.js?v=8", "./pittori/plastilina.js": "./pittori/plastilina.js?v=8",
+  "./pittori/zone.js": "./pittori/zone.js?v=8", "./pittori/animali.js": "./pittori/animali.js?v=8",
+  "./livelli/tiled.js": "./livelli/tiled.js?v=8", "./livelli/catalogo.js": "./livelli/catalogo.js?v=8",
+  "./editor-regole.js": "./editor-regole.js?v=8", "./banca-remota.js": "./banca-remota.js?v=8",
+  "./prova-livello.js": "./prova-livello.js?v=8", "./canale-cifrato.js": "./canale-cifrato.js?v=8"
 } }
 </script>
 <style>
@@ -44,6 +44,15 @@
   #elenco button { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 11px 13px; }
   #elenco .t { font-size: 16.5px; font-weight: 600; }
   #elenco .n { font-size: 13px; color: var(--tenue); }
+  /* i mondi (30/11): sezioni che si aprono, coi livelli dentro */
+  #elenco details > ul { list-style: none; margin: 7px 0 4px; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: 7px; }
+  #elenco summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 10px; padding: 12px 13px;
+    background: var(--pannello); border: 1px solid var(--linea); border-radius: 10px; }
+  #elenco summary::-webkit-details-marker { display: none; }
+  #elenco summary::before { content: '▸'; color: var(--tenue); width: 12px; }
+  #elenco details[open] > summary::before { content: '▾'; }
+  #elenco summary .t { font-size: 17.5px; font-weight: 700; flex: 1; }
+  #elenco li.piano { font-size: 13px; color: var(--tenue); margin: 4px 0 -2px 2px; letter-spacing: 0.02em; }
   .misure { display: flex; flex-direction: column; gap: 10px; }
   .misure button { text-align: left; padding: 13px; }
   .misure small { display: block; color: var(--tenue); font-size: 13px; margin-top: 2px; }
@@ -145,6 +154,6 @@
 
 <div id="prova" hidden></div>
 <div id="avviso" hidden></div>
-<script type="module" src="editor-telefono.js?v=7"></script>
+<script type="module" src="editor-telefono.js?v=8"></script>
 </body>
 </html>

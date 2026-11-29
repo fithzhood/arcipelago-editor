@@ -25,14 +25,20 @@ function geometria(liv) {
  * finché non lo risolvi non ci passi), `meta` ([x, y] nei sottolivelli: arrivarci lo risolve),
  * `sagoma` ([[x, y], ...] nei sottolivelli: la zona tratteggiata da riempire con una lastra).
  */
-export function caricaLivello(def) {
+export function caricaLivello(def, { talismani = null } = {}) {
+  // senza il talismano del mondo ospite la sua meccanica è spenta (`talismani` null: tutto acceso, come
+  // vogliono i verificatori)
+  let braceri = [];
+  if (def.talismano && talismani && !talismani.has(def.talismano)) [def, braceri] = spegni(def);
   const H = def.mappa.length, W = def.mappa[0].length;
   const liv = { W, H, celle: [], terra: new Set(), solidi: new Set(), fuoco: new Set(), glifi: new Map(),
     toroide: !!def.toroide, mondo: !!(def.mondo || def.toroide), tratti: def.tratti || [], posti: def.posti || {}, zona: def.zona,
     sigilli: new Map((def.sigilli || []).map((s) => [K(s.x, s.y), s])), meta: def.meta || null, titolo: def.titolo || null,
     // le zone tratteggiate (come in Opera): tutte le caselle in `sagoma`, e in `sagome` divise in zone
     // (caselle che si toccano per un lato). Ogni zona va riempita esattamente da una lastra.
-    sagoma: def.sagoma?.length ? new Set(def.sagoma.map(([x, y]) => K(x, y))) : null };
+    sagoma: def.sagoma?.length ? new Set(def.sagoma.map(([x, y]) => K(x, y))) : null,
+    // i fuochi spenti (bracieri freddi: per la grafica; per le regole sono cielo) e i talismani da prendere
+    braceri, talismani: (def.regioni || []).filter((r) => r.talismano).map((r) => ({ mondo: r.nome, x: r.talismano[0], y: r.talismano[1] })) };
   liv.sagome = liv.sagoma ? connessi(def.sagoma.map(([x, y]) => ({ x, y })), K).map((p) => new Set(p.map((c) => K(c.x, c.y)))) : [];
   // le catene (21/11): ogni zona tratteggiata è il lucchetto di una catena sola. Nei sottolivelli
   // tutte incatenano l'uscita; nell'overworld ognuna incatena il sigillo più vicino a lei.
@@ -44,8 +50,15 @@ export function caricaLivello(def) {
     }
     return dove ? { zona, x: dove[0], y: dove[1] } : null;
   }).filter(Boolean);
+  // i cancelli della torre: catene senza tratteggio, che si aprono coi sottolivelli `livelli` risolti
+  for (const c of def.cancelli || []) liv.catene.push({ x: c.x, y: c.y, livelli: c.livelli });
+  liv.cancelli = def.cancelli || [];
   geometria(liv);
   liv.trattoDi = (x, y) => liv.tratti.find((t) => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)?.nome ?? null;
+  // le regioni (29/11, il mondo unito a fette): ogni mondo è un rettangolo con la sua zona. Le lastre non
+  // escono dalla loro regione (il bordo le ferma come nei sottolivelli); i personaggi passano a piedi.
+  liv.regioni = def.regioni || [];
+  liv.regioneDi = (x, y) => liv.regioni.find((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) ?? null;
   def.mappa.forEach((riga, y) => [...riga].forEach((c, x) => {
     liv.celle.push({ x, y, c });
     if ('#bt'.includes(c)) liv.solidi.add(K(x, y));
@@ -62,10 +75,12 @@ export function caricaLivello(def) {
     attivo: 0,
     // una lastra è un elenco di caselle, oppure { colore, celle }: il colore distingue le lastre
     // e dice quali si impastano insieme (senza colore valgono tutte lo stesso grigio)
+    // le lastre `via` (quelle di un mondo ricostruito) non ci sono più, ma contano negli id: così gli id
+    // delle altre restano quelli di prima, e lo stato del mondo si può tenere
     lastre: def.lastre.map((l, i) => {
       const celle = Array.isArray(l) ? l : l.celle;
-      return { id: i, colore: (!Array.isArray(l) && l.colore) || null, celle: celle.map(([x, y]) => ({ id: id++, x, y })) };
-    }),
+      return { id: i, via: !!l.via, colore: (!Array.isArray(l) && l.colore) || null, celle: celle.map(([x, y]) => ({ id: id++, x, y })) };
+    }).filter((l) => !l.via).map(({ via, ...l }) => l),
     caduto: false,
     ingressi: {}, // per tratto: dov'erano i personaggi quando ci sono entrati (il reset li rimette lì)
   };
@@ -75,6 +90,42 @@ export function caricaLivello(def) {
   ricomponi(liv.iniziale, liv);
   return liv;
 }
+
+/** Un livello a due meccaniche con quella dell'ospite spenta: glifi fantasma, fuochi tolti, niente gatto. */
+function spegni(def) {
+  const qui = new Set(def.spenti.map(([x, y]) => K(x, y)));
+  if (def.talismano === 'fuoco') {
+    return [{ ...def, mappa: def.mappa.map((r, y) => [...r].map((c, x) => (c === 'f' && qui.has(K(x, y)) ? '.' : c)).join('')) }, def.spenti];
+  }
+  if (def.talismano === 'giardino') return [{ ...def, gatto: null }, []];
+  return [{ ...def, glifi: def.glifi.map((g) => (qui.has(K(g.x, g.y)) ? { ...g, fantasma: true } : g)) }, []];
+}
+
+/**
+ * Il mondo unito com'è coi talismani presi (29/11, PROGETTO §5). Un mondo di cui si ha il talismano
+ * si ricostruisce: il cielo fra le sue isole diventa un'unica pianura (dentro il suo rettangolo, lasciando
+ * una casella di cielo al bordo), le sue lastre, i glifi e i tratteggi spariscono (le lastre restano
+ * contate negli id, `via`), e compaiono i sigilli della pianura. Gli altri mondi non cambiano.
+ */
+export function ricostruisci(def, talismani) {
+  const rif = (def.regioni || []).filter((r) => talismani.has(r.nome));
+  const dentro = (x, y) => rif.some((r) => x > r.x && x < r.x + r.w - 1 && y > r.y && y < r.y + r.h - 1);
+  const nelMondo = (x, y) => rif.some((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+  const pianure = new Set(rif.map((r) => r.nome));
+  // coi cinque talismani compare il ponte verso la porta della torre, e la porta (il sigillo `torre`)
+  const torre = MONDI.every((m) => talismani.has(m));
+  const ponte = new Set(torre ? (def.regioni || []).flatMap((r) => r.ponte || []).map(([x, y]) => K(x, y)) : []);
+  const mappa = def.mappa.map((riga, y) => [...riga].map((c, x) => ((dentro(x, y) && '.f'.includes(c)) || ponte.has(K(x, y)) ? '#' : c)).join(''));
+  return {
+    ...def, mappa, ricostruiti: [...pianure],
+    lastre: def.lastre.map((l) => (nelMondo(...l.celle[0]) ? { ...l, via: true } : l)),
+    glifi: def.glifi.filter((g) => !nelMondo(g.x, g.y)),
+    sagoma: def.sagoma?.filter(([x, y]) => !nelMondo(x, y)),
+    sigilli: (def.sigilli || []).filter((s) => (!s.pianura || pianure.has(s.pianura)) && (!s.torre || torre)),
+  };
+}
+/** I cinque mondi, uno per talismano. */
+export const MONDI = ['prato', 'mulini', 'specchi', 'fuoco', 'giardino'];
 
 /**
  * Divisione e fusione, a mossa finita. Prima la divisione: una lastra le cui caselle non si toccano
@@ -192,6 +243,10 @@ export class Gioco {
     if (!toroide && (x < 0 || y < 0 || x >= W || y >= H)) return true;
     [x, y] = this.liv.av(x, y);
     if (solidi.has(K(x, y))) return true;
+    if (this.liv.regioni.length && ignora !== undefined) {
+      const l = this.stato.lastre.find((q) => q.id === ignora), c = l?.celle[0];
+      if (c && this.liv.regioneDi(c.x, c.y) !== this.liv.regioneDi(x, y)) return true;
+    }
     const t = this.lastraIn(x, y);
     return !!(t && t.lastra.id !== ignora);
   }
@@ -267,8 +322,10 @@ export class Gioco {
   /** Se la casella ha ancora almeno una catena chiusa (il suo tratteggio non è riempito). */
   incatenata(x, y, st = this.stato) {
     const piene = this.sagomeRiempite(st);
-    return this.liv.catene.some((c) => c.x === x && c.y === y && !piene[c.zona]);
+    return this.liv.catene.some((c) => c.x === x && c.y === y && (c.livelli ? !this.cancelloAperto(c) : !piene[c.zona]));
   }
+  /** Un cancello della torre è aperto quando tutti i sottolivelli del suo piano sono risolti. */
+  cancelloAperto(c) { return c.livelli.every((l) => this.risolti.has(l)); }
 
   /** L'uscita è libera quando tutte le sue catene sono aperte (subito, se non ce ne sono). */
   uscitaAccesa(st = this.stato) { const m = this.liv.meta; return !m || !this.incatenata(m[0], m[1], st); }
