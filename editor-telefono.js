@@ -74,7 +74,7 @@ async function apriElenco() {
 }
 apriElenco.giro = 0;
 // i mondi, nell'ordine del gioco, con la zona (l'aspetto) che i loro livelli hanno nel file
-const MONDI = [['iniziale', 'Prato'], ['rotazione', 'Mulini'], ['specchi', 'Specchi'], ['fuoco', 'Fuoco'], ['due', 'Giardino'], ['torre', 'Torre']];
+const MONDI = [['iniziale', 'Prato'], ['rotazione', 'Mulini'], ['specchi', 'Specchi'], ['scacchiera', 'Scacchiera'], ['due', 'Giardino'], ['torre', 'Torre']];
 // dentro un mondo: l'overworld, poi i sottolivelli, il boss, le pianure; nella torre piano per piano
 const posto = (l) => { const f = (l.origine || '').replace(/^.*\//, ''); return l.mondo ? 0 : l.zona === 'torre' ? l.piano || 0 : l.piano ? l.piano : f.startsWith('boss-') ? 2 : f.startsWith('pianura-') ? 3 : 1; };
 const naturale = new Intl.Collator('it', { numeric: true }).compare;

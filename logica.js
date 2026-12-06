@@ -91,12 +91,12 @@ export function caricaLivello(def, { talismani = null } = {}) {
   return liv;
 }
 
-/** Un livello a due meccaniche con quella dell'ospite spenta: glifi fantasma, fuochi tolti, niente gatto. */
+/**
+ * Un livello a due meccaniche con quella dell'ospite spenta: glifi fantasma (anche i passi obliqui della
+ * Scacchiera), niente gatto. Il fuoco dal 6/12/2026 è una regola generale e non si spegne più.
+ */
 function spegni(def) {
   const qui = new Set(def.spenti.map(([x, y]) => K(x, y)));
-  if (def.talismano === 'fuoco') {
-    return [{ ...def, mappa: def.mappa.map((r, y) => [...r].map((c, x) => (c === 'f' && qui.has(K(x, y)) ? '.' : c)).join('')) }, def.spenti];
-  }
   if (def.talismano === 'giardino') return [{ ...def, gatto: null }, []];
   return [{ ...def, glifi: def.glifi.map((g) => (qui.has(K(g.x, g.y)) ? { ...g, fantasma: true } : g)) }, []];
 }
@@ -116,16 +116,55 @@ export function ricostruisci(def, talismani) {
   const torre = MONDI.every((m) => talismani.has(m));
   const ponte = new Set(torre ? (def.regioni || []).flatMap((r) => r.ponte || []).map(([x, y]) => K(x, y)) : []);
   const mappa = def.mappa.map((riga, y) => [...riga].map((c, x) => ((dentro(x, y) && '.f'.includes(c)) || ponte.has(K(x, y)) ? '#' : c)).join(''));
+  const sigilli = (def.sigilli || []).filter((s) => (!s.pianura || pianure.has(s.pianura)) && (!s.torre || torre));
+  for (const r of rif) abbellisci(mappa, r, def.mappa, sigilli);
   return {
     ...def, mappa, ricostruiti: [...pianure],
     lastre: def.lastre.map((l) => (nelMondo(...l.celle[0]) ? { ...l, via: true } : l)),
     glifi: def.glifi.filter((g) => !nelMondo(g.x, g.y)),
     sagoma: def.sagoma?.filter(([x, y]) => !nelMondo(x, y)),
-    sigilli: (def.sigilli || []).filter((s) => (!s.pianura || pianure.has(s.pianura)) && (!s.torre || torre)),
+    sigilli,
   };
 }
+
+/**
+ * Una pianura appena ricostruita era un rettangolo d'erba vuoto (30/11, Luca: «non troppo spoglie»): sulla
+ * terra nuova (cielo o fuoco prima) crescono boschetti di alberi e cespugli del suo mondo. Sempre gli
+ * stessi (dipendono solo dalla casella), mai accanto a un sigillo, e uno che spezzerebbe la pianura in
+ * due (una casella di terra non più raggiungibile dalle altre) non si mette. Cambia `mappa` (righe).
+ */
+function abbellisci(mappa, r, prima, sigilli) {
+  const M = mappa.map((riga) => [...riga]), h = (x, y, k) => ((((x + 31 * k) * 73856093) ^ ((y - 17 * k) * 19349663)) >>> 0) % 1000 / 1000;
+  const vicinoSigillo = (x, y) => sigilli.some((s) => Math.abs(s.x - x) <= 1 && Math.abs(s.y - y) <= 1);
+  const terra = () => { const t = []; for (let y = r.y + 1; y < r.y + r.h - 1; y++) for (let x = r.x + 1; x < r.x + r.w - 1; x++) if (M[y][x] === '#') t.push([x, y]); return t; };
+  const unita = () => {
+    const t = terra(); if (!t.length) return true;
+    const visti = new Set([K(...t[0])]), coda = [t[0]];
+    while (coda.length) {
+      const [x, y] = coda.pop();
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const k = K(x + a, y + b); if (!visti.has(k) && M[y + b]?.[x + a] === '#') { visti.add(k); coda.push([x + a, y + b]); } }
+    }
+    // la terra fuori dal rettangolo (ponti, moli) conta come raggiunta se ci si arriva: basta quella dentro
+    return t.every(([x, y]) => visti.has(K(x, y)));
+  };
+  // i boschetti: un centro ogni tanto (a maglie di 5 caselle), e attorno alberi e cespugli sempre più radi
+  const centri = [];
+  for (let gy = r.y; gy < r.y + r.h; gy += 5) for (let gx = r.x; gx < r.x + r.w; gx += 5) {
+    if (h(gx, gy, 1) > 0.4) continue;
+    centri.push([gx + Math.floor(h(gx, gy, 2) * 5), gy + Math.floor(h(gx, gy, 3) * 5)]);
+  }
+  for (let y = r.y + 2; y < r.y + r.h - 2; y++) for (let x = r.x + 2; x < r.x + r.w - 2; x++) {
+    if (M[y][x] !== '#' || '.f'.indexOf(prima[y][x]) < 0 || vicinoSigillo(x, y)) continue;
+    const d = Math.min(99, ...centri.map(([a, b]) => Math.hypot(a - x, b - y)));
+    const p = d < 0.5 ? 0.85 : d < 1.6 ? 0.45 : d < 2.5 ? 0.1 : 0.01;
+    if (h(x, y, 4) > p) continue;
+    M[y][x] = h(x, y, 5) < (d < 1.2 ? 0.7 : 0.35) ? 't' : 'b';
+    if (!unita()) M[y][x] = '#';
+  }
+  M.forEach((riga, y) => { mappa[y] = riga.join(''); });
+}
 /** I cinque mondi, uno per talismano. */
-export const MONDI = ['prato', 'mulini', 'specchi', 'fuoco', 'giardino'];
+export const MONDI = ['prato', 'mulini', 'specchi', 'scacchiera', 'giardino'];
 
 /**
  * Divisione e fusione, a mossa finita. Prima la divisione: una lastra le cui caselle non si toccano

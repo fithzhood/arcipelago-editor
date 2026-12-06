@@ -4,7 +4,7 @@
 // Materiale ripreso dalla demo "plastilina" dell'atlante Stili.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Base3D, pianoGlifo } from './base3d.js';
+import { Base3D, pianoGlifo, fondi, LATO_PEZZO } from './base3d.js';
 import { casuale, eIsola, contornoCelle } from '../forme.js';
 import { texGlifoEtereo, texAnello, coloreGlifo } from '../glifi.js';
 import { coniglio, volpe, gatto, animaZampe } from './animali.js';
@@ -12,7 +12,7 @@ import { ZONE } from './zone.js';
 
 const FIGURE = { coniglio, volpe, gatto };
 // i talismani dei mondi, nell'ordine delle nicchie della torre, col loro colore
-const TALISMANI = [['prato', '#5aa040'], ['mulini', '#d8a840'], ['specchi', '#8ab8e8'], ['fuoco', '#e05a2a'], ['giardino', '#f08ab0']];
+const TALISMANI = [['prato', '#5aa040'], ['mulini', '#d8a840'], ['specchi', '#8ab8e8'], ['scacchiera', '#1f9e8a'], ['giardino', '#f08ab0']];
 // metà dell'altezza della tela in pixel veri: serve ai granelli dei glifi per avere una misura nel mondo
 const ALTEZZA_SCHERMO = { value: 400 };
 
@@ -412,7 +412,16 @@ export function crea(renderer, gioco, anim, opz = {}) {
     if (sfuma.t >= 1) sfuma = null;
   }
 
-  return new Base3D(renderer, gioco, anim, {
+  // La ricostruzione di un mondo (30/11, Luca: «i blocchi che risalgono da terra e vanno a riempire i
+  // buchi», e poi «non ordinata ma caotica»: la scena d'apertura farà crollare i pezzi d'isola a caso, e
+  // la ricostruzione magica è lo stesso crollo all'indietro). Con `opz.risale` ({ celle: Set di "x,y" })
+  // le caselle nuove si dividono a caso in mucchi sparsi per tutto il mondo; ogni mucchio parte da una
+  // profondità sua, dopo un ritardo suo, sale a velocità sua sbandando un poco e si assesta con un
+  // rimbalzo. Ogni mucchio è fuso a parte (poche chiamate di disegno) e resta mobile;
+  // `pittore.risalita` si compie quando sono tutti al loro posto.
+  let risalita = null;
+  const promessaRisalita = new Promise((ok) => { if (opz.risale?.celle?.size) risalita = { t: -0.25, bande: [], fatto: ok }; else ok(); });
+  const pittore = new Base3D(renderer, gioco, anim, {
     cielo: fondale, coloreNebbia: Z.nebbia, nebbia: [22, 60], glifiOpachi: true, // niente più `bolle` (21/11, Luca): l'impasto resta fermo
     luci(scene, centro) {
       const L = Z.luce;
@@ -437,35 +446,56 @@ export function crea(renderer, gioco, anim, opz = {}) {
       const VAR = 8, k = { ...K, varia, lucente, vetro, add: (o) => scene.add(o) };
       const LATI = [[1, 0], [-1, 0], [0, 1], [0, -1]];
       // il mondo unito (29/11): ogni casella prende l'aspetto della sua regione (la sua fetta)
-      const zonaDi = (x, y) => { const r = liv.regioni.length && liv.regioneDi(Math.round(x), Math.round(y)); return r && ZONE[r.zona] ? (sotto ? incanta(ZONE[r.zona]) : ZONE[r.zona]) : Z; };
-      const nomeZona = (x, y) => (liv.regioni.length && liv.regioneDi(Math.round(x), Math.round(y))?.zona) || opz.zona || 'iniziale';
+      // fuori dalle regioni (i ponti fra l'anello e i mondi, gli isolotti di sfondo) vale la regione più
+      // vicina: prima i ponti prendevano l'aspetto del Prato e sembravano connettori verdi (Luca, 1/12)
+      const regioneQui = (x, y) => {
+        if (!liv.regioni.length) return null;
+        const X = Math.round(x), Y = Math.round(y), dentro = liv.regioneDi(X, Y);
+        if (dentro) return dentro;
+        let meglio = null, d0 = Infinity;
+        for (const r of liv.regioni) { const d = Math.hypot(Math.max(r.x - X, 0, X - (r.x + r.w - 1)), Math.max(r.y - Y, 0, Y - (r.y + r.h - 1))); if (d < d0) { d0 = d; meglio = r; } }
+        return meglio;
+      };
+      const zonaDi = (x, y) => { const r = regioneQui(x, y); return r && ZONE[r.zona] ? (sotto ? incanta(ZONE[r.zona]) : ZONE[r.zona]) : Z; };
+      const nomeZona = (x, y) => regioneQui(x, y)?.zona || opz.zona || 'iniziale';
+      // le caselle che risalgono (la ricostruzione di un mondo): ognuna in un mucchio scelto a caso
+      const risale = opz.risale, bande = [], NB = 36, caso = Math.random;
+      const bandaDi = (x, y) => (risale?.celle?.has(x + ',' + y) ? (bande[Math.floor(caso() * NB)] ??= new THREE.Group()) : null);
       for (const { x, y, c } of liv.celle) {
         const Z = zonaDi(x, y), C = Z.cima, zn = nomeZona(x, y);
+        const S = bandaDi(x, y) || scene, kc = S === scene ? k : { ...k, add: (o) => S.add(o) };
         if ('#bt'.includes(c)) {
           // un pezzo di plastilina per casella, appena più largo: si schiacciano l'uno contro l'altro
           const v = (x * 7 + y) % VAR, w = (x + y * 9) % VAR;
-          scene.add(mesh(varia('cima' + zn + v, () => bitorzola(new RoundedBoxGeometry(1.06, 0.34, 1.06, 3, C.raggio), C.bitorzoli, 2.5, v)), C.colori[(x * 3 + y * 5) % C.colori.length], x, -0.17, y));
+          S.add(mesh(varia('cima' + zn + v, () => bitorzola(new RoundedBoxGeometry(1.06, 0.34, 1.06, 3, C.raggio), C.bitorzoli, 2.5, v)), C.scacchi ? C.scacchi[(x + y) & 1][(x * 3 + y * 5) % 2] : C.colori[(x * 3 + y * 5) % C.colori.length], x, -0.17, y));
           let d = 0; while (d < 3 && LATI.every(([a, b]) => eIsola(liv, x + a * (d + 1), y + b * (d + 1)))) d++;
           const sotto = mesh(varia('pancia' + w, () => bitorzola(palla(0.58, 14), 0.18, 2.2, w)), Z.pancia[rnd() < 0.5 ? 0 : 1], x, -0.36 - 0.58 * (1 + d * 0.45) * 0.85, y);
           // la pancia sta sotto l'isola: la sua ombra cadrebbe nel vuoto, e nel passaggio delle ombre era metà dei triangoli
-          sotto.scale.set(1, 1 + d * 0.45, 1); sotto.castShadow = false; scene.add(sotto);
-          for (const ver of LATI) if (!eIsola(liv, x + ver[0], y + ver[1])) Z.bordo?.(k, x, y, ver, rnd);
-          if (c === 'b') Z.cespuglio(k, x, y, rnd);
-          else if (c === 't') Z.albero(k, x, y, rnd);
-          else if (!pietraIn(x, y)) Z.arredo?.(k, x, y, rnd); // sulle pietre niente fiori né sassi
+          sotto.scale.set(1, 1 + d * 0.45, 1); sotto.castShadow = false; S.add(sotto);
+          for (const ver of LATI) if (!eIsola(liv, x + ver[0], y + ver[1])) Z.bordo?.(kc, x, y, ver, rnd);
+          if (c === 'b') Z.cespuglio(kc, x, y, rnd);
+          else if (c === 't') Z.albero(kc, x, y, rnd);
+          else if (!pietraIn(x, y)) Z.arredo?.(kc, x, y, rnd); // sulle pietre niente fiori né sassi
         } else if (c === 'o' || c === 'p') {
-          scene.add(mesh(varia('scoglio' + zn + (x % VAR), () => bitorzola(new RoundedBoxGeometry(0.88, 0.32, 0.88, 3, C.raggio), C.bitorzoli, 3, x % VAR)), Z.roccia, x, -0.16, y));
-          const s = mesh(varia('radice' + (y % VAR), () => bitorzola(palla(0.45, 14), 0.15, 2.5, y % VAR)), Z.radice, x, -0.6, y); s.scale.y = 1.3; scene.add(s);
-          if (c === 'o') Z.scoglio(k, x, y, rnd); else Z.pilastro(k, x, y, rnd);
+          S.add(mesh(varia('scoglio' + zn + (x % VAR), () => bitorzola(new RoundedBoxGeometry(0.88, 0.32, 0.88, 3, C.raggio), C.bitorzoli, 3, x % VAR)), Z.roccia, x, -0.16, y));
+          const s = mesh(varia('radice' + (y % VAR), () => bitorzola(palla(0.45, 14), 0.15, 2.5, y % VAR)), Z.radice, x, -0.6, y); s.scale.y = 1.3; S.add(s);
+          if (c === 'o') Z.scoglio(kc, x, y, rnd); else Z.pilastro(kc, x, y, rnd);
         } else if (c === 'f') {
           // il fuoco sospeso è un elemento del gioco: uguale in tutte le zone
-          scene.add(mesh(bitorzola(new THREE.CylinderGeometry(0.32, 0.25, 0.16, 20, 2), 0.05, 4), '#4a3a3e', x, -0.42, y));
+          S.add(mesh(bitorzola(new THREE.CylinderGeometry(0.32, 0.25, 0.16, 20, 2), 0.05, 4), '#4a3a3e', x, -0.42, y));
           for (const [dx, dz, h, col] of [[0, 0, 0.5, '#ff6a1a'], [0.12, 0.07, 0.32, '#ffc040'], [-0.11, -0.06, 0.36, '#ffc040']]) {
             const f = mesh(bitorzola(new THREE.ConeGeometry(0.13, h, 16, 4).translate(0, h / 2, 0), 0.05, 6), A(col, { sss: 0xffe060 }), x + dx, -0.36, y + dz);
-            scene.add(f); fiamme.push(f);
+            S.add(f); fiamme.push(f);
           }
         }
       }
+      bande.forEach((g, i) => {
+        if (!g) return;
+        fondi(g);
+        Object.assign(g.userData, { mobile: true, ritardo: caso() * 2.4, dur: 0.55 + caso() * 0.75, y0: -4 - caso() * 9,
+          sx: (caso() - 0.5) * 1.4, sz: (caso() - 0.5) * 1.4, rimbalzo: 0.8 + caso() * 1.2 });
+        g.position.y = g.userData.y0; scene.add(g); risalita?.bande.push(g);
+      });
       // le scenografie stanno fuori dalla griglia, oltre il bordo in alto: per ora in posti fissi,
       // nell'overworld li deciderà la mappa. Le nuvole si aprono attorno.
       // nell'overworld i posti li dà la mappa (strato segni di Tiled)
@@ -732,9 +762,35 @@ export function crea(renderer, gioco, anim, opz = {}) {
         return (dt, t) => { for (const f of fn) f(dt, t); };
       })();
       vita(dt, p.anim.tempo);
+      if (risalita) {
+        // ogni fascia sale in 0,85 s con un piccolo rimbalzo in cima; la terra trema finché salgono
+        risalita.t += dt;
+        let finite = true;
+        let inArrivo = 0;
+        for (const g of risalita.bande) {
+          const D = g.userData, u = Math.min(1, Math.max(0, (risalita.t - D.ritardo) / D.dur)), v = u - 1;
+          if (u < 1) finite = false;
+          // sale col rimbalzo in cima (più o meno forte per mucchio) e intanto lo sbandamento si raddrizza
+          const e = 1 + (D.rimbalzo + 1) * v * v * v + D.rimbalzo * v * v, resto = (1 - u) * (1 - u);
+          g.position.set(D.sx * resto, D.y0 * (1 - e), D.sz * resto);
+          if (u > 0.75 && u < 1) inArrivo++;
+        }
+        p.r.shadowMap.needsUpdate = true;
+        // la terra trema di più mentre tanti mucchi arrivano insieme
+        p.anim.scossa = finite ? 0 : 0.02 + Math.min(0.05, inArrivo * 0.012);
+        if (finite) {
+          // a terra ferma i mucchi si rifondono coi pezzi del mondo: separati costavano 300 chiamate di disegno in più
+          const unico = new THREE.Group();
+          for (const g of risalita.bande) { g.position.set(0, 0, 0); for (const c of [...g.children]) unico.add(c); g.removeFromParent(); }
+          fondi(unico, LATO_PEZZO); p.statici.add(unico);
+          risalita.fatto(); risalita = null;
+        }
+      }
       seguiCielo(p, dt);
       muoviMagia(p.scene, dt, p.anim.tempo);
     },
     dispose: () => { materiali.forEach((m) => m.dispose()); geoS.dispose(); fondale.dispose(); trameSegni.forEach((t) => t.dispose()); },
   });
+  pittore.risalita = promessaRisalita;
+  return pittore;
 }
